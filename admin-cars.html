@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gestión de Autos - Admin</title>
+    <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+    <nav class="navbar">
+        <div class="nav-container">
+            <h1>Sistema de Alquiler de Autos</h1>
+            <div class="nav-menu">
+                <a href="admin-dashboard.html">Dashboard</a>
+                <a href="admin-cars.html">Autos</a>
+                <a href="admin-rentals.html">Alquileres</a>
+                <a href="admin-users.html">Usuarios</a>
+                <span id="userName"></span>
+                <button onclick="logout()" class="btn btn-danger">Cerrar Sesión</button>
+            </div>
+        </div>
+    </nav>
+
+    <div class="container">
+        <h2>Gestión de Autos</h2>
+        
+        <button onclick="showAddCarForm()" class="btn btn-primary">Agregar Nuevo Auto</button>
+        
+        <!-- Formulario para agregar/editar auto -->
+        <div id="carFormContainer" style="display: none;">
+            <h3 id="formTitle">Agregar Auto</h3>
+            <form id="carForm">
+                <input type="hidden" id="carId">
+                
+                <div class="form-group">
+                    <label for="marca">Marca:</label>
+                    <input type="text" id="marca" required>
+                </div>
+                
+                <div class="form-group">
+                    <label for="modelo">Modelo:</label>
+                    <input type="text" id="modelo" required>
+                </div>
+                
+                <div class="form-group">
+                    <label for="precioDia">Precio por Día (ARS):</label>
+                    <input type="number" id="precioDia" required min="0" step="0.01">
+                </div>
+                
+                <div class="form-group">
+                    <label for="imagen">URL de Imagen:</label>
+                    <input type="url" id="imagen" placeholder="https://example.com/imagen.jpg">
+                    <small>Dejá vacío para usar imagen por defecto</small>
+                </div>
+                
+                <div class="form-group">
+                    <label for="disponible">Estado:</label>
+                    <select id="disponible" required>
+                        <option value="disponible">Disponible</option>
+                        <option value="alquilado">Alquilado</option>
+                        <option value="reparacion">En Reparación</option>
+                    </select>
+                </div>
+                
+                <button type="submit" class="btn btn-success">Guardar</button>
+                <button type="button" onclick="cancelForm()" class="btn btn-secondary">Cancelar</button>
+            </form>
+        </div>
+
+        <!-- Lista de autos -->
+        <div id="carsListContainer">
+            <h3>Lista de Autos</h3>
+            <div id="carsList"></div>
+        </div>
+    </div>
+
+    <!-- Scripts -->
+    <script src="js/config.js"></script>
+    <script src="js/api.js"></script>
+    <script src="js/auth.js"></script>
+    <script src="js/utils.js"></script>
+    
+    <script>
+        // Proteger página (solo ADMIN)
+        protectPage('ADMIN');
+        displayUserName('userName');
+
+        let editingCarId = null;
+
+        // Mostrar formulario para agregar auto
+        const showAddCarForm = () => {
+            editingCarId = null;
+            document.getElementById('formTitle').textContent = 'Agregar Auto';
+            document.getElementById('carForm').reset();
+            document.getElementById('carId').value = '';
+            document.getElementById('carFormContainer').style.display = 'block';
+        };
+
+        // Mostrar formulario para editar auto
+        const showEditCarForm = async (carId) => {
+            try {
+                const car = await apiGetCarById(carId);
+                editingCarId = carId;
+                
+                document.getElementById('formTitle').textContent = 'Editar Auto';
+                document.getElementById('carId').value = car.id;
+                document.getElementById('marca').value = car.marca;
+                document.getElementById('modelo').value = car.modelo;
+                document.getElementById('precioDia').value = car.precioDia;
+                document.getElementById('imagen').value = car.imagen || '';
+                document.getElementById('disponible').value = car.disponible;
+                
+                document.getElementById('carFormContainer').style.display = 'block';
+            } catch (error) {
+                showError('Error al cargar el auto');
+            }
+        };
+
+        // Cancelar formulario
+        const cancelForm = () => {
+            document.getElementById('carForm').reset();
+            document.getElementById('carFormContainer').style.display = 'none';
+            editingCarId = null;
+        };
+
+        // Guardar auto (crear o editar)
+        document.getElementById('carForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            
+            const carData = {
+                marca: document.getElementById('marca').value,
+                modelo: document.getElementById('modelo').value,
+                precioDia: parseFloat(document.getElementById('precioDia').value),
+                imagen: document.getElementById('imagen').value || 'https://via.placeholder.com/400x300?text=Auto',
+                disponible: document.getElementById('disponible').value
+            };
+
+            try {
+                if (editingCarId) {
+                    await apiUpdateCar(editingCarId, carData);
+                    // Solo recargar, sin alert molesto
+                } else {
+                    await apiCreateCar(carData);
+                    // Solo recargar, sin alert molesto
+                }
+                
+                cancelForm();
+                loadCars();
+            } catch (error) {
+                showError('Error al guardar el auto');
+            }
+        });
+
+        // Eliminar auto
+        const deleteCar = async (carId) => {
+            if (!confirmAction('¿Estás seguro de eliminar este auto?')) {
+                return;
+            }
+
+            try {
+                await apiDeleteCar(carId);
+                loadCars();
+            } catch (error) {
+                showError('Error al eliminar el auto');
+            }
+        };
+
+        // cargar lista autos
+        const loadCars = async () => {
+            try {
+                const cars = await apiGetCars();
+                const container = document.getElementById('carsList');
+
+                if (cars.length === 0) {
+                    container.innerHTML = '<p>No hay autos registrados</p>';
+                    return;
+                }
+
+                let html = '<div class="table-responsive"><table class="data-table"><thead><tr><th>Imagen</th><th>Marca</th><th>Modelo</th><th>Precio/Día</th><th>Estado</th><th>Acciones</th></tr></thead><tbody>';
+
+                cars.forEach(car => {
+                    const imagen = car.imagen || 'https://via.placeholder.com/80x60?text=Auto';
+                    html += `
+                        <tr>
+                            <td><img src="${imagen}" alt="${car.marca} ${car.modelo}" style="width: 80px; height: 60px; object-fit: cover; border-radius: 4px;"></td>
+                            <td>${car.marca}</td>
+                            <td>${car.modelo}</td>
+                            <td>${formatPrice(car.precioDia)}</td>
+                            <td>${getStatusBadge(car.disponible)}</td>
+                            <td>
+                                <button onclick="showEditCarForm('${car.id}')" class="btn btn-sm btn-warning">Editar</button>
+                                <button onclick="deleteCar('${car.id}')" class="btn btn-sm btn-danger">Eliminar</button>
+                            </td>
+                        </tr>
+                    `;
+                });
+
+                html += '</tbody></table></div>';
+                container.innerHTML = html;
+            } catch (error) {
+                showError('Error al cargar los autos');
+            }
+        };
+
+        // Cargar al iniciar
+        loadCars();
+    </script>
+</body>
+</html>

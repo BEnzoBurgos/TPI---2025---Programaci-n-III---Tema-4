@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gestión de Alquileres - Admin</title>
+    <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+    <nav class="navbar">
+        <div class="nav-container">
+            <h1>Sistema de Alquiler de Autos</h1>
+            <div class="nav-menu">
+                <a href="admin-dashboard.html">Dashboard</a>
+                <a href="admin-cars.html">Autos</a>
+                <a href="admin-rentals.html">Alquileres</a>
+                <a href="admin-users.html">Usuarios</a>
+                <span id="userName"></span>
+                <button onclick="logout()" class="btn btn-danger">Cerrar Sesión</button>
+            </div>
+        </div>
+    </nav>
+
+    <div class="container">
+        <h2>Gestión de Alquileres</h2>
+        
+        <div class="filters">
+            <select id="filterStatus" onchange="loadRentals()">
+                <option value="">Todos los estados</option>
+                <option value="pendiente">Pendiente</option>
+                <option value="activo">Activo</option>
+                <option value="completado">Completado</option>
+                <option value="cancelado">Cancelado</option>
+            </select>
+        </div>
+
+        <div id="rentalsListContainer">
+            <h3>Lista de Alquileres</h3>
+            <div id="rentalsList"></div>
+        </div>
+    </div>
+
+    <!-- Modal para cambiar estado -->
+    <div id="statusModal" class="modal" style="display: none;">
+        <div class="modal-content">
+            <h3>Cambiar Estado del Alquiler</h3>
+            <form id="statusForm">
+                <input type="hidden" id="rentalId">
+                
+                <div class="form-group">
+                    <label for="newStatus">Nuevo Estado:</label>
+                    <select id="newStatus" required>
+                        <option value="pendiente">Pendiente</option>
+                        <option value="activo">Activo</option>
+                        <option value="completado">Completado</option>
+                        <option value="cancelado">Cancelado</option>
+                    </select>
+                </div>
+                
+                <button type="submit" class="btn btn-success">Actualizar</button>
+                <button type="button" onclick="closeStatusModal()" class="btn btn-secondary">Cancelar</button>
+            </form>
+        </div>
+    </div>
+
+    <!-- Scripts -->
+    <script src="js/config.js"></script>
+    <script src="js/api.js"></script>
+    <script src="js/auth.js"></script>
+    <script src="js/utils.js"></script>
+    
+    <script>
+        // Proteger página (solo ADMIN)
+        protectPage('ADMIN');
+        displayUserName('userName');
+
+        // Mostrar modal para cambiar estado
+        const showStatusModal = async (rentalId) => {
+            try {
+                const rental = await apiGetRentalById(rentalId);
+                document.getElementById('rentalId').value = rental.id;
+                document.getElementById('newStatus').value = rental.estado;
+                document.getElementById('statusModal').style.display = 'flex';
+            } catch (error) {
+                showError('Error al cargar el alquiler');
+            }
+        };
+
+        // Cerrar modal
+        const closeStatusModal = () => {
+            document.getElementById('statusModal').style.display = 'none';
+            document.getElementById('statusForm').reset();
+        };
+
+        // Actualizar estado del alquiler
+        document.getElementById('statusForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            
+            const rentalId = document.getElementById('rentalId').value;
+            const newStatus = document.getElementById('newStatus').value;
+
+            try {
+                const rental = await apiGetRentalById(rentalId);
+                rental.estado = newStatus;
+                
+                // Si se completa o cancela, actualizar estado del auto
+                if (newStatus === RENTAL_STATUS.COMPLETED || newStatus === RENTAL_STATUS.CANCELLED) {
+                    const car = await apiGetCarById(rental.carId);
+                    car.disponible = CAR_STATUS.AVAILABLE;
+                    await apiUpdateCar(car.id, car);
+                } else if (newStatus === RENTAL_STATUS.ACTIVE) {
+                    const car = await apiGetCarById(rental.carId);
+                    car.disponible = CAR_STATUS.RENTED;
+                    await apiUpdateCar(car.id, car);
+                }
+                
+                await apiUpdateRental(rentalId, rental);
+                closeStatusModal();
+                loadRentals();
+            } catch (error) {
+                showError('Error al actualizar el estado');
+            }
+        });
+
+        // Eliminar alquiler
+        const deleteRental = async (rentalId) => {
+            if (!confirmAction('¿Estás seguro de eliminar este alquiler?')) {
+                return;
+            }
+
+            try {
+                await apiDeleteRental(rentalId);
+                loadRentals();
+            } catch (error) {
+                showError('Error al eliminar el alquiler');
+            }
+        };
+
+        // cargar lista alquileres
+        const loadRentals = async () => {
+            try {
+                let rentals = await apiGetRentals();
+                const cars = await apiGetCars();
+                const users = await apiGetUsers();
+                
+                // filtrar por estado si es necesario
+                const filterStatus = document.getElementById('filterStatus').value;
+                if (filterStatus) {
+                    rentals = rentals.filter(r => r.estado === filterStatus);
+                }
+
+                const container = document.getElementById('rentalsList');
+
+                if (rentals.length === 0) {
+                    container.innerHTML = '<p>No hay alquileres registrados</p>';
+                    return;
+                }
+
+                // ordenar por fecha mas reciente
+                rentals.sort((a, b) => new Date(b.fechaInicio) - new Date(a.fechaInicio));
+
+                let html = '<div class="table-responsive"><table class="data-table"><thead><tr><th>Usuario</th><th>Auto</th><th>Fecha Inicio</th><th>Fecha Fin</th><th>Días</th><th>Total</th><th>Estado</th><th>Acciones</th></tr></thead><tbody>';
+
+                rentals.forEach(rental => {
+                    const user = users.find(u => u.id === rental.userId);
+                    const car = cars.find(c => c.id === rental.carId);
+                    const days = calculateDays(rental.fechaInicio, rental.fechaFin);
+                    
+                    html += `
+                        <tr>
+                            <td>${user ? user.nombre : 'N/A'}</td>
+                            <td>${car ? `${car.marca} ${car.modelo}` : 'N/A'}</td>
+                            <td>${formatDate(rental.fechaInicio)}</td>
+                            <td>${formatDate(rental.fechaFin)}</td>
+                            <td>${days}</td>
+                            <td>${formatPrice(rental.total)}</td>
+                            <td>${getStatusBadge(rental.estado)}</td>
+                            <td>
+                                <button onclick="showStatusModal('${rental.id}')" class="btn btn-sm btn-warning">Cambiar Estado</button>
+                                <button onclick="deleteRental('${rental.id}')" class="btn btn-sm btn-danger">Eliminar</button>
+                            </td>
+                        </tr>
+                    `;
+                });
+
+                html += '</tbody></table></div>';
+                container.innerHTML = html;
+            } catch (error) {
+                showError('Error al cargar los alquileres');
+            }
+        };
+
+        // Cargar al iniciar
+        loadRentals();
+    </script>
+</body>
+</html>

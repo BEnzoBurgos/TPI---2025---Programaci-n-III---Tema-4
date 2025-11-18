@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Buscar Autos - Sistema de Alquiler de Autos</title>
+    <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+    <nav class="navbar">
+        <div class="nav-container">
+            <h1>Sistema de Alquiler de Autos</h1>
+            <div class="nav-menu">
+                <a href="user-dashboard.html">Inicio</a>
+                <a href="user-cars.html">Buscar Autos</a>
+                <a href="user-rentals.html">Mis Alquileres</a>
+                <span id="userName"></span>
+                <button onclick="logout()" class="btn btn-danger">Cerrar Sesión</button>
+            </div>
+        </div>
+    </nav>
+
+    <div class="container">
+        <h2>Buscar Autos Disponibles</h2>
+        
+        <!-- Filtros de búsqueda -->
+        <div class="search-filters">
+            <input type="text" id="searchInput" placeholder="Buscar por marca o modelo..." onkeyup="filterCars()">
+            
+            <div class="form-group">
+                <label for="orderBy">Ordenar por:</label>
+                <select id="orderBy" onchange="filterCars()">
+                    <option value="marca">Marca</option>
+                    <option value="precio-asc">Precio (menor a mayor)</option>
+                    <option value="precio-desc">Precio (mayor a menor)</option>
+                </select>
+            </div>
+        </div>
+
+        <!-- Lista de autos -->
+        <div id="carsGrid" class="cars-grid"></div>
+    </div>
+
+    <!-- Modal para reservar -->
+    <div id="rentalModal" class="modal" style="display: none;">
+        <div class="modal-content">
+            <h3>Reservar Auto</h3>
+            <div id="selectedCarInfo"></div>
+            
+            <form id="rentalForm">
+                <input type="hidden" id="selectedCarId">
+                
+                <div class="form-group">
+                    <label for="fechaInicio">Fecha de Inicio:</label>
+                    <input type="date" id="fechaInicio" required>
+                </div>
+                
+                <div class="form-group">
+                    <label for="fechaFin">Fecha de Finalización:</label>
+                    <input type="date" id="fechaFin" required>
+                </div>
+                
+                <div id="rentalSummary" style="display: none;">
+                    <h4>Resumen de la Reserva:</h4>
+                    <p><strong>Días:</strong> <span id="totalDays">0</span></p>
+                    <p><strong>Precio por día:</strong> <span id="pricePerDay">$0</span></p>
+                    <p><strong>Total:</strong> <span id="totalPrice">$0</span></p>
+                </div>
+                
+                <button type="button" onclick="calculateTotal()" class="btn btn-info">Calcular Total</button>
+                <button type="submit" class="btn btn-success">Confirmar Reserva</button>
+                <button type="button" onclick="closeRentalModal()" class="btn btn-secondary">Cancelar</button>
+            </form>
+        </div>
+    </div>
+
+    <!-- Scripts -->
+    <script src="js/config.js"></script>
+    <script src="js/api.js"></script>
+    <script src="js/auth.js"></script>
+    <script src="js/utils.js"></script>
+    
+    <script>
+        // Proteger página (solo USUARIO)
+        protectPage('USUARIO');
+        displayUserName('userName');
+
+        const currentUser = getCurrentUser();
+        let allCars = [];
+
+        // Configurar fecha mínima (hoy)
+        const today = new Date().toISOString().split('T')[0];
+        document.getElementById('fechaInicio').setAttribute('min', today);
+        document.getElementById('fechaFin').setAttribute('min', today);
+
+        // Abrir modal de reserva
+        const openRentalModal = (car) => {
+            document.getElementById('selectedCarId').value = car.id;
+            document.getElementById('selectedCarInfo').innerHTML = `
+                <div class="car-info">
+                    <h4>${car.marca} ${car.modelo}</h4>
+                    <p><strong>Precio por día:</strong> ${formatPrice(car.precioDia)}</p>
+                </div>
+            `;
+            
+            document.getElementById('rentalForm').reset();
+            document.getElementById('rentalSummary').style.display = 'none';
+            document.getElementById('fechaInicio').setAttribute('min', today);
+            document.getElementById('fechaFin').setAttribute('min', today);
+            document.getElementById('rentalModal').style.display = 'flex';
+        };
+
+        // Cerrar modal
+        const closeRentalModal = () => {
+            document.getElementById('rentalModal').style.display = 'none';
+            document.getElementById('rentalForm').reset();
+            document.getElementById('rentalSummary').style.display = 'none';
+        };
+
+        // Calcular total de la reserva
+        const calculateTotal = async () => {
+            const carId = document.getElementById('selectedCarId').value;
+            const fechaInicio = document.getElementById('fechaInicio').value;
+            const fechaFin = document.getElementById('fechaFin').value;
+
+            if (!fechaInicio || !fechaFin) {
+                showError('Por favor seleccioná ambas fechas');
+                return;
+            }
+
+            // Validar fechas
+            const validation = validateRentalDates(fechaInicio, fechaFin);
+            if (!validation.valid) {
+                showError(validation.message);
+                return;
+            }
+
+            // Verificar disponibilidad
+            const availability = await checkCarAvailability(carId, fechaInicio, fechaFin);
+            if (!availability.available) {
+                showError(availability.message);
+                return;
+            }
+
+            // Calcular total
+            const car = allCars.find(c => c.id === carId);
+            const days = calculateDays(fechaInicio, fechaFin);
+            const total = days * car.precioDia;
+
+            // Mostrar resumen
+            document.getElementById('totalDays').textContent = days;
+            document.getElementById('pricePerDay').textContent = formatPrice(car.precioDia);
+            document.getElementById('totalPrice').textContent = formatPrice(total);
+            document.getElementById('rentalSummary').style.display = 'block';
+        };
+
+        // Crear reserva
+        document.getElementById('rentalForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+
+            const carId = document.getElementById('selectedCarId').value;
+            const fechaInicio = document.getElementById('fechaInicio').value;
+            const fechaFin = document.getElementById('fechaFin').value;
+
+            if (!fechaInicio || !fechaFin) {
+                showError('Por favor seleccioná ambas fechas');
+                return;
+            }
+
+            // Validar fechas
+            const validation = validateRentalDates(fechaInicio, fechaFin);
+            if (!validation.valid) {
+                showError(validation.message);
+                return;
+            }
+
+            // Verificar disponibilidad nuevamente
+            const availability = await checkCarAvailability(carId, fechaInicio, fechaFin);
+            if (!availability.available) {
+                showError(availability.message);
+                return;
+            }
+
+            try {
+                // Calcular total
+                const car = allCars.find(c => c.id === carId);
+                const days = calculateDays(fechaInicio, fechaFin);
+                const total = days * car.precioDia;
+
+                // Crear reserva
+                const rentalData = {
+                    userId: currentUser.id,
+                    carId: carId,
+                    fechaInicio: fechaInicio,
+                    fechaFin: fechaFin,
+                    total: total,
+                    estado: RENTAL_STATUS.PENDING
+                };
+
+                await apiCreateRental(rentalData);
+                
+                showSuccess('¡Reserva creada exitosamente!');
+                closeRentalModal();
+                
+                // Redirigir a mis alquileres después de 2 segundos
+                setTimeout(() => {
+                    window.location.href = 'user-rentals.html';
+                }, 2000);
+            } catch (error) {
+                showError('Error al crear la reserva');
+            }
+        });
+
+        // Filtrar autos
+        const filterCars = () => {
+            const searchTerm = document.getElementById('searchInput').value.toLowerCase();
+            const orderBy = document.getElementById('orderBy').value;
+
+            let filteredCars = allCars.filter(car => 
+                car.disponible === CAR_STATUS.AVAILABLE &&
+                (car.marca.toLowerCase().includes(searchTerm) || 
+                 car.modelo.toLowerCase().includes(searchTerm))
+            );
+
+            // Ordenar
+            switch(orderBy) {
+                case 'marca':
+                    filteredCars.sort((a, b) => a.marca.localeCompare(b.marca));
+                    break;
+                case 'precio-asc':
+                    filteredCars.sort((a, b) => a.precioDia - b.precioDia);
+                    break;
+                case 'precio-desc':
+                    filteredCars.sort((a, b) => b.precioDia - a.precioDia);
+                    break;
+            }
+
+            displayCars(filteredCars);
+        };
+
+        // Mostrar autos
+        const displayCars = (cars) => {
+            const container = document.getElementById('carsGrid');
+
+            if (cars.length === 0) {
+                container.innerHTML = '<p>No se encontraron autos disponibles</p>';
+                return;
+            }
+
+            let html = '';
+            cars.forEach(car => {
+                // Si no tiene imagen, usar una por defecto
+                const imagen = car.imagen || 'https://via.placeholder.com/400x300?text=Auto';
+                
+                html += `
+                    <div class="car-card">
+                        <img src="${imagen}" alt="${car.marca} ${car.modelo}" class="car-image">
+                        <h3>${car.marca} ${car.modelo}</h3>
+                        <p class="car-price">${formatPrice(car.precioDia)}/día</p>
+                        <p class="car-status">${getStatusBadge(car.disponible)}</p>
+                        <button onclick='openRentalModal(${JSON.stringify(car)})' class="btn btn-primary">Reservar</button>
+                    </div>
+                `;
+            });
+
+            container.innerHTML = html;
+        };
+
+        // Cargar autos
+        const loadCars = async () => {
+            try {
+                allCars = await apiGetCars();
+                filterCars();
+            } catch (error) {
+                showError('Error al cargar los autos');
+            }
+        };
+
+        // Actualizar fecha mínima de fin cuando cambia la fecha de inicio
+        document.getElementById('fechaInicio').addEventListener('change', (e) => {
+            const fechaInicio = e.target.value;
+            document.getElementById('fechaFin').setAttribute('min', fechaInicio);
+            document.getElementById('rentalSummary').style.display = 'none';
+        });
+
+        document.getElementById('fechaFin').addEventListener('change', () => {
+            document.getElementById('rentalSummary').style.display = 'none';
+        });
+
+        // Cargar al iniciar
+        loadCars();
+    </script>
+</body>
+</html>

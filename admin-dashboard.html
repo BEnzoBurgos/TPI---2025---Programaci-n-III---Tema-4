@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dashboard Admin - Sistema de Alquiler de Autos</title>
+    <link rel="stylesheet" href="css/styles.css">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+    <nav class="navbar">
+        <div class="nav-container">
+            <h1>Sistema de Alquiler de Autos</h1>
+            <div class="nav-menu">
+                <a href="admin-dashboard.html">Dashboard</a>
+                <a href="admin-cars.html">Autos</a>
+                <a href="admin-rentals.html">Alquileres</a>
+                <a href="admin-users.html">Usuarios</a>
+                <span id="userName"></span>
+                <button onclick="logout()" class="btn btn-danger">Cerrar Sesión</button>
+            </div>
+        </div>
+    </nav>
+
+    <div class="container">
+        <h2>Dashboard Administrativo</h2>
+        
+        <div class="stats-grid">
+            <div class="stat-card">
+                <h3>Total Autos</h3>
+                <p id="totalCars" class="stat-number">0</p>
+            </div>
+            
+            <div class="stat-card">
+                <h3>Autos Disponibles</h3>
+                <p id="availableCars" class="stat-number">0</p>
+            </div>
+            
+            <div class="stat-card">
+                <h3>Alquileres Activos</h3>
+                <p id="activeRentals" class="stat-number">0</p>
+            </div>
+            
+            <div class="stat-card">
+                <h3>Total Usuarios</h3>
+                <p id="totalUsers" class="stat-number">0</p>
+            </div>
+        </div>
+
+        <div class="chart-container">
+            <h3>Estado de Alquileres</h3>
+            <canvas id="rentalsChart"></canvas>
+        </div>
+
+        <div class="recent-activity">
+            <h3>Alquileres Recientes</h3>
+            <div id="recentRentals"></div>
+        </div>
+    </div>
+
+    <!-- Scripts -->
+    <script src="js/config.js"></script>
+    <script src="js/api.js"></script>
+    <script src="js/auth.js"></script>
+    <script src="js/utils.js"></script>
+    
+    <script>
+        // Proteger página (solo ADMIN)
+        protectPage('ADMIN');
+        displayUserName('userName');
+
+        let rentalsChart;
+
+        // Cargar datos del dashboard
+        const loadDashboard = async () => {
+            try {
+                const [cars, rentals, users] = await Promise.all([
+                    apiGetCars(),
+                    apiGetRentals(),
+                    apiGetUsers()
+                ]);
+
+                // Estadísticas
+                document.getElementById('totalCars').textContent = cars.length;
+                
+                const availableCars = cars.filter(car => car.disponible === CAR_STATUS.AVAILABLE).length;
+                document.getElementById('availableCars').textContent = availableCars;
+                
+                const activeRentals = rentals.filter(r => r.estado === RENTAL_STATUS.ACTIVE).length;
+                document.getElementById('activeRentals').textContent = activeRentals;
+                
+                document.getElementById('totalUsers').textContent = users.length;
+
+                // Gráfico de alquileres
+                loadChart(rentals);
+
+                // Alquileres recientes
+                loadRecentRentals(rentals, cars, users);
+
+            } catch (error) {
+                console.error('Error al cargar dashboard:', error);
+                showError('Error al cargar los datos');
+            }
+        };
+
+        // Cargar gráfico
+        const loadChart = (rentals) => {
+            const statusCount = {
+                pendiente: 0,
+                activo: 0,
+                completado: 0,
+                cancelado: 0
+            };
+
+            rentals.forEach(rental => {
+                if (statusCount.hasOwnProperty(rental.estado)) {
+                    statusCount[rental.estado]++;
+                }
+            });
+
+            const ctx = document.getElementById('rentalsChart').getContext('2d');
+            
+            if (rentalsChart) {
+                rentalsChart.destroy();
+            }
+
+            rentalsChart = new Chart(ctx, {
+                type: 'bar',
+                data: {
+                    labels: ['Pendiente', 'Activo', 'Completado', 'Cancelado'],
+                    datasets: [{
+                        label: 'Cantidad de Alquileres',
+                        data: [
+                            statusCount.pendiente,
+                            statusCount.activo,
+                            statusCount.completado,
+                            statusCount.cancelado
+                        ],
+                        backgroundColor: [
+                            'rgba(255, 206, 86, 0.6)',
+                            'rgba(75, 192, 192, 0.6)',
+                            'rgba(54, 162, 235, 0.6)',
+                            'rgba(255, 99, 132, 0.6)'
+                        ],
+                        borderColor: [
+                            'rgba(255, 206, 86, 1)',
+                            'rgba(75, 192, 192, 1)',
+                            'rgba(54, 162, 235, 1)',
+                            'rgba(255, 99, 132, 1)'
+                        ],
+                        borderWidth: 1
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    scales: {
+                        y: {
+                            beginAtZero: true,
+                            ticks: {
+                                stepSize: 1
+                            }
+                        }
+                    }
+                }
+            });
+        };
+
+        // cargar alquileres recientes
+        const loadRecentRentals = async (rentals, cars, users) => {
+            const container = document.getElementById('recentRentals');
+            
+            // ordenar por fecha mas reciente
+            const sortedRentals = rentals.sort((a, b) => new Date(b.fechaInicio) - new Date(a.fechaInicio));
+            const recentRentals = sortedRentals.slice(0, 10);
+
+            if (recentRentals.length === 0) {
+                container.innerHTML = '<p>No hay alquileres registrados</p>';
+                return;
+            }
+
+            let html = '<div class="table-responsive"><table class="data-table"><thead><tr><th>Usuario</th><th>Auto</th><th>Fecha Inicio</th><th>Fecha Fin</th><th>Total</th><th>Estado</th></tr></thead><tbody>';
+
+            recentRentals.forEach(rental => {
+                const user = users.find(u => u.id === rental.userId);
+                const car = cars.find(c => c.id === rental.carId);
+                
+                html += `
+                    <tr>
+                        <td>${user ? user.nombre : 'N/A'}</td>
+                        <td>${car ? `${car.marca} ${car.modelo}` : 'N/A'}</td>
+                        <td>${formatDate(rental.fechaInicio)}</td>
+                        <td>${formatDate(rental.fechaFin)}</td>
+                        <td>${formatPrice(rental.total)}</td>
+                        <td>${getStatusBadge(rental.estado)}</td>
+                    </tr>
+                `;
+            });
+
+            html += '</tbody></table></div>';
+            container.innerHTML = html;
+        };
+
+        // Cargar al iniciar
+        loadDashboard();
+    </script>
+</body>
+</html>

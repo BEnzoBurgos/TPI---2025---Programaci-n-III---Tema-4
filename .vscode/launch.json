@@ -1,0 +1,33 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "type": "chrome",
+            "request": "launch",
+            "name": "Abrir en Chrome",
+            "file": "${workspaceFolder}/index.html",
+            "webRoot": "${workspaceFolder}"
+        },
+        {
+            "type": "chrome",
+            "request": "launch",
+            "name": "Admin Dashboard",
+            "file": "${workspaceFolder}/admin-dashboard.html",
+            "webRoot": "${workspaceFolder}"
+        },
+        {
+            "type": "chrome",
+            "request": "launch",
+            "name": "User Dashboard",
+            "file": "${workspaceFolder}/user-dashboard.html",
+            "webRoot": "${workspaceFolder}"
+        },
+        {
+            "type": "chrome",
+            "request": "launch",
+            "name": "Registro",
+            "file": "${workspaceFolder}/register.html",
+            "webRoot": "${workspaceFolder}"
+        }
+    ]
+}

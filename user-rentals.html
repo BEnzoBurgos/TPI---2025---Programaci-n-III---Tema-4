@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mis Alquileres - Sistema de Alquiler de Autos</title>
+    <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+    <nav class="navbar">
+        <div class="nav-container">
+            <h1>Sistema de Alquiler de Autos</h1>
+            <div class="nav-menu">
+                <a href="user-dashboard.html">Inicio</a>
+                <a href="user-cars.html">Buscar Autos</a>
+                <a href="user-rentals.html">Mis Alquileres</a>
+                <span id="userName"></span>
+                <button onclick="logout()" class="btn btn-danger">Cerrar Sesión</button>
+            </div>
+        </div>
+    </nav>
+
+    <div class="container">
+        <h2>Mis Alquileres</h2>
+        
+        <div class="filters">
+            <select id="filterStatus" onchange="loadRentals()">
+                <option value="">Todos</option>
+                <option value="pendiente">Pendiente</option>
+                <option value="activo">Activo</option>
+                <option value="completado">Completado</option>
+                <option value="cancelado">Cancelado</option>
+            </select>
+        </div>
+
+        <div id="rentalsListContainer">
+            <div id="rentalsList"></div>
+        </div>
+    </div>
+
+    <!-- Modal para ver detalles -->
+    <div id="detailsModal" class="modal" style="display: none;">
+        <div class="modal-content">
+            <h3>Detalles del Alquiler</h3>
+            <div id="rentalDetails"></div>
+            <button onclick="closeDetailsModal()" class="btn btn-secondary">Cerrar</button>
+        </div>
+    </div>
+
+    <!-- Scripts -->
+    <script src="js/config.js"></script>
+    <script src="js/api.js"></script>
+    <script src="js/auth.js"></script>
+    <script src="js/utils.js"></script>
+    
+    <script>
+        // Proteger página (solo USUARIO)
+        protectPage('USUARIO');
+        displayUserName('userName');
+
+        const currentUser = getCurrentUser();
+
+        // Mostrar detalles del alquiler
+        const showDetails = async (rentalId) => {
+            try {
+                const rental = await apiGetRentalById(rentalId);
+                const car = await apiGetCarById(rental.carId);
+                const days = calculateDays(rental.fechaInicio, rental.fechaFin);
+
+                const detailsHtml = `
+                    <div class="rental-details">
+                        <p><strong>Auto:</strong> ${car.marca} ${car.modelo}</p>
+                        <p><strong>Fecha de Inicio:</strong> ${formatDate(rental.fechaInicio)}</p>
+                        <p><strong>Fecha de Fin:</strong> ${formatDate(rental.fechaFin)}</p>
+                        <p><strong>Días:</strong> ${days}</p>
+                        <p><strong>Precio por día:</strong> ${formatPrice(car.precioDia)}</p>
+                        <p><strong>Total:</strong> ${formatPrice(rental.total)}</p>
+                        <p><strong>Estado:</strong> ${getStatusBadge(rental.estado)}</p>
+                    </div>
+                `;
+
+                document.getElementById('rentalDetails').innerHTML = detailsHtml;
+                document.getElementById('detailsModal').style.display = 'flex';
+            } catch (error) {
+                showError('Error al cargar los detalles');
+            }
+        };
+
+        // Cerrar modal de detalles
+        const closeDetailsModal = () => {
+            document.getElementById('detailsModal').style.display = 'none';
+        };
+
+        // Cancelar alquiler
+        const cancelRental = async (rentalId) => {
+            if (!confirmAction('¿Estás seguro de cancelar este alquiler?')) {
+                return;
+            }
+
+            try {
+                const rental = await apiGetRentalById(rentalId);
+                
+                // Solo se puede cancelar si está pendiente
+                if (rental.estado !== RENTAL_STATUS.PENDING) {
+                    showError('Solo podés cancelar alquileres pendientes');
+                    return;
+                }
+
+                rental.estado = RENTAL_STATUS.CANCELLED;
+                await apiUpdateRental(rentalId, rental);
+                
+                showSuccess('Alquiler cancelado');
+                loadRentals();
+            } catch (error) {
+                showError('Error al cancelar el alquiler');
+            }
+        };
+
+        // Cargar alquileres del usuario
+        const loadRentals = async () => {
+            try {
+                let rentals = await apiGetRentals();
+                const cars = await apiGetCars();
+
+                // Filtrar por usuario actual
+                rentals = rentals.filter(r => r.userId === currentUser.id);
+
+                // Filtrar por estado si es necesario
+                const filterStatus = document.getElementById('filterStatus').value;
+                if (filterStatus) {
+                    rentals = rentals.filter(r => r.estado === filterStatus);
+                }
+
+                const container = document.getElementById('rentalsList');
+
+                if (rentals.length === 0) {
+                    container.innerHTML = '<p>No tenés alquileres registrados. <a href="user-cars.html">¡Alquilá un auto ahora!</a></p>';
+                    return;
+                }
+
+                // Ordenar por fecha más reciente
+                rentals.sort((a, b) => new Date(b.fechaInicio) - new Date(a.fechaInicio));
+
+                let html = '<div class="rentals-grid">';
+
+                rentals.forEach(rental => {
+                    const car = cars.find(c => c.id === rental.carId);
+                    const days = calculateDays(rental.fechaInicio, rental.fechaFin);
+
+                    html += `
+                        <div class="rental-card">
+                            <h3>${car ? `${car.marca} ${car.modelo}` : 'N/A'}</h3>
+                            <p><strong>Fecha Inicio:</strong> ${formatDate(rental.fechaInicio)}</p>
+                            <p><strong>Fecha Fin:</strong> ${formatDate(rental.fechaFin)}</p>
+                            <p><strong>Días:</strong> ${days}</p>
+                            <p><strong>Total:</strong> ${formatPrice(rental.total)}</p>
+                            <p><strong>Estado:</strong> ${getStatusBadge(rental.estado)}</p>
+                            <div class="card-actions">
+                                <button onclick="showDetails('${rental.id}')" class="btn btn-sm btn-info">Ver Detalles</button>
+                                ${rental.estado === RENTAL_STATUS.PENDING ? 
+                                    `<button onclick="cancelRental('${rental.id}')" class="btn btn-sm btn-danger">Cancelar</button>` 
+                                    : ''}
+                            </div>
+                        </div>
+                    `;
+                });
+
+                html += '</div>';
+                container.innerHTML = html;
+            } catch (error) {
+                showError('Error al cargar los alquileres');
+            }
+        };
+
+        // Cargar al iniciar
+        loadRentals();
+    </script>
+</body>
+</html>

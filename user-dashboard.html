@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mi Dashboard - Sistema de Alquiler de Autos</title>
+    <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+    <nav class="navbar">
+        <div class="nav-container">
+            <h1>Sistema de Alquiler de Autos</h1>
+            <div class="nav-menu">
+                <a href="user-dashboard.html">Inicio</a>
+                <a href="user-cars.html">Buscar Autos</a>
+                <a href="user-rentals.html">Mis Alquileres</a>
+                <span id="userName"></span>
+                <button onclick="logout()" class="btn btn-danger">Cerrar Sesión</button>
+            </div>
+        </div>
+    </nav>
+
+    <div class="container">
+        <h2>Bienvenido/a</h2>
+        
+        <div class="dashboard-welcome">
+            <p>¡Hola <strong id="userNameDisplay"></strong>!</p>
+            <p>Encontrá el auto perfecto para tu próximo viaje</p>
+        </div>
+
+        <div class="stats-grid">
+            <div class="stat-card">
+                <h3>Alquileres Activos</h3>
+                <p id="activeRentals" class="stat-number">0</p>
+            </div>
+            
+            <div class="stat-card">
+                <h3>Alquileres Completados</h3>
+                <p id="completedRentals" class="stat-number">0</p>
+            </div>
+            
+            <div class="stat-card">
+                <h3>Autos Disponibles</h3>
+                <p id="availableCars" class="stat-number">0</p>
+            </div>
+        </div>
+
+        <div class="quick-actions">
+            <h3>Acciones Rápidas</h3>
+            <div class="actions-grid">
+                <a href="user-cars.html" class="action-card">
+                    <h4>Buscar Autos</h4>
+                    <p>Explorá nuestra flota disponible</p>
+                </a>
+                <a href="user-rentals.html" class="action-card">
+                    <h4>Mis Alquileres</h4>
+                    <p>Revisá tus reservas</p>
+                </a>
+            </div>
+        </div>
+
+        <div class="recent-activity">
+            <h3>Mis Últimos Alquileres</h3>
+            <div id="recentRentals"></div>
+        </div>
+    </div>
+
+    <!-- Scripts -->
+    <script src="js/config.js"></script>
+    <script src="js/api.js"></script>
+    <script src="js/auth.js"></script>
+    <script src="js/utils.js"></script>
+    
+    <script>
+        // Proteger página (solo USUARIO)
+        protectPage('USUARIO');
+        displayUserName('userName');
+
+        const currentUser = getCurrentUser();
+        document.getElementById('userNameDisplay').textContent = currentUser.nombre;
+
+        // Cargar datos del dashboard
+        const loadDashboard = async () => {
+            try {
+                const [cars, rentals] = await Promise.all([
+                    apiGetCars(),
+                    apiGetRentals()
+                ]);
+
+                // Filtrar alquileres del usuario actual
+                const userRentals = rentals.filter(r => r.userId === currentUser.id);
+
+                // Estadísticas
+                const activeRentals = userRentals.filter(r => r.estado === RENTAL_STATUS.ACTIVE).length;
+                document.getElementById('activeRentals').textContent = activeRentals;
+                
+                const completedRentals = userRentals.filter(r => r.estado === RENTAL_STATUS.COMPLETED).length;
+                document.getElementById('completedRentals').textContent = completedRentals;
+                
+                const availableCars = cars.filter(car => car.disponible === CAR_STATUS.AVAILABLE).length;
+                document.getElementById('availableCars').textContent = availableCars;
+
+                // Alquileres recientes
+                loadRecentRentals(userRentals, cars);
+
+            } catch (error) {
+                console.error('Error al cargar dashboard:', error);
+                showError('Error al cargar los datos');
+            }
+        };
+
+        // cargar alquileres recientes
+        const loadRecentRentals = async (userRentals, cars) => {
+            const container = document.getElementById('recentRentals');
+            
+            if (userRentals.length === 0) {
+                container.innerHTML = '<p>No tenés alquileres registrados. <a href="user-cars.html">¡Alquilá tu primer auto!</a></p>';
+                return;
+            }
+
+            // ordenar por fecha mas reciente
+            const sortedRentals = userRentals.sort((a, b) => new Date(b.fechaInicio) - new Date(a.fechaInicio));
+            const recentRentals = sortedRentals.slice(0, 5);
+
+            let html = '<div class="table-responsive"><table class="data-table"><thead><tr><th>Auto</th><th>Fecha Inicio</th><th>Fecha Fin</th><th>Total</th><th>Estado</th></tr></thead><tbody>';
+
+            recentRentals.forEach(rental => {
+                const car = cars.find(c => c.id === rental.carId);
+                
+                html += `
+                    <tr>
+                        <td>${car ? `${car.marca} ${car.modelo}` : 'N/A'}</td>
+                        <td>${formatDate(rental.fechaInicio)}</td>
+                        <td>${formatDate(rental.fechaFin)}</td>
+                        <td>${formatPrice(rental.total)}</td>
+                        <td>${getStatusBadge(rental.estado)}</td>
+                    </tr>
+                `;
+            });
+
+            html += '</tbody></table></div>';
+            container.innerHTML = html;
+        };
+
+        // Cargar al iniciar
+        loadDashboard();
+    </script>
+</body>
+</html>
